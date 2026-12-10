@@ -1,61 +1,28 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
-// chromeLocalState is the subset of Chrome's `Local State` file this package
-// reads: the profile directory keys and the account email each is signed
-// into.
-type chromeLocalState struct {
-	Profile struct {
-		InfoCache map[string]struct {
-			UserName string `json:"user_name"`
-		} `json:"info_cache"`
-	} `json:"profile"`
-}
-
-// chromeLocalStatePath returns this machine's Chrome `Local State` path.
-// Overridable so tests never touch a real Chrome installation.
-var chromeLocalStatePath = func() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+// validProfileEmail reports whether email is safe to hand to Chrome as a
+// --profile-email value: exactly one @ with text on both sides, and no
+// whitespace or control characters. It checks shape only; whether a profile
+// is signed in to that account is Chrome's question to answer.
+func validProfileEmail(email string) bool {
+	local, domain, found := strings.Cut(email, "@")
+	if !found || local == "" || domain == "" || strings.Contains(domain, "@") {
+		return false
 	}
-	return filepath.Join(home, "Library", "Application Support", "Google", "Chrome", "Local State"), nil
-}
-
-// resolveChromeProfileDir matches email against each profile.info_cache
-// entry's user_name in Chrome's Local State, returning that entry's
-// directory key. Returns ("", false) — never an error — on an empty email,
-// an unreadable or unparseable Local State, or no matching entry: the
-// caller's contract is to fall back rather than fail the open.
-func resolveChromeProfileDir(email string) (string, bool) {
-	if email == "" {
-		return "", false
-	}
-	path, err := chromeLocalStatePath()
-	if err != nil {
-		return "", false
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	var state chromeLocalState
-	if err := json.Unmarshal(b, &state); err != nil {
-		return "", false
-	}
-	for dir, info := range state.Profile.InfoCache {
-		if info.UserName == email {
-			return dir, true
+	for _, r := range email {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
 		}
 	}
-	return "", false
+	return true
 }
 
 // findChromeBinary locates the Google Chrome executable: LaunchServices
@@ -91,15 +58,23 @@ func isExecutableFile(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
+// chromeProfileArgs is the Chrome command line for opening url in the
+// profile signed in to email. Chrome resolves the email itself, so this
+// package never reads Chrome's own files: macOS refuses a background service
+// access to Chrome's `Local State` unless it holds Full Disk Access. When no
+// profile matches the email, Chrome ignores the switch and opens the URL in
+// its last-used profile.
+func chromeProfileArgs(email, url string) []string {
+	return []string{"--profile-email=" + email, url}
+}
+
 // launchChromeAtProfile executes the Chrome binary directly — never through
-// `open --args`, which silently no-ops against an already-running Chrome —
-// with --profile-directory set to profileDir. profileDir must already be a
-// directory key resolved from Local State; no caller-supplied text is ever
-// forwarded to Chrome's command line. Non-blocking: Chrome may already be
-// running (in which case this process forwards the request and exits fast)
-// or may not be (in which case it becomes a long-lived process this daemon
-// must not wait on).
-var launchChromeAtProfile = func(chromeBinary, profileDir, url string) error {
-	cmd := exec.Command(chromeBinary, "--profile-directory="+profileDir, url)
+// `open --args`, which silently no-ops against an already-running Chrome.
+// email must already have passed validProfileEmail. Non-blocking: Chrome may
+// already be running (in which case this process forwards the request and
+// exits fast) or may not be (in which case it becomes a long-lived process
+// this daemon must not wait on).
+var launchChromeAtProfile = func(chromeBinary, email, url string) error {
+	cmd := exec.Command(chromeBinary, chromeProfileArgs(email, url)...)
 	return cmd.Start()
 }

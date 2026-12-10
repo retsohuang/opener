@@ -1,120 +1,132 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+const chromeBinaryFixture = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+func stubOpenURL(t *testing.T) *string {
+	t.Helper()
+	var calledWith string
+	orig := openURL
+	openURL = func(line string) (string, error) { calledWith = line; return "", nil }
+	t.Cleanup(func() { openURL = orig })
+	return &calledWith
+}
+
+func stubFindChromeBinary(t *testing.T, find func() string) {
+	t.Helper()
+	orig := findChromeBinary
+	findChromeBinary = find
+	t.Cleanup(func() { findChromeBinary = orig })
+}
+
+func stubLaunchChromeAtProfile(t *testing.T, launch func(bin, email, url string) error) {
+	t.Helper()
+	orig := launchChromeAtProfile
+	launchChromeAtProfile = launch
+	t.Cleanup(func() { launchChromeAtProfile = orig })
+}
 
 func TestOpenRequestURL_NoEmailFallsBackToOpenURL(t *testing.T) {
-	var openURLCalledWith string
-	withFixtureLocalState(t, fixtureLocalState)
-	origOpenURL := openURL
-	openURL = func(line string) (string, error) { openURLCalledWith = line; return "", nil }
-	t.Cleanup(func() { openURL = origOpenURL })
+	openURLCalledWith := stubOpenURL(t)
+	stubFindChromeBinary(t, func() string { t.Fatal("must not search for Chrome when no email was sent"); return "" })
 
-	_, err := openRequestURL(openRequest{URL: "https://example.com/x"})
+	logs, err := openRequestURL(openRequest{URL: "https://example.com/x"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if openURLCalledWith != "https://example.com/x" {
-		t.Errorf("openURL called with %q, want the request URL", openURLCalledWith)
+	if *openURLCalledWith != "https://example.com/x" {
+		t.Errorf("openURL called with %q, want the request URL", *openURLCalledWith)
+	}
+	if logs != "" {
+		t.Errorf("logs = %q, want none: no profile was asked for", logs)
 	}
 }
 
-func TestOpenRequestURL_NonResolvingEmailFallsBackToOpenURL(t *testing.T) {
-	var openURLCalledWith string
-	withFixtureLocalState(t, fixtureLocalState)
-	origOpenURL := openURL
-	openURL = func(line string) (string, error) { openURLCalledWith = line; return "", nil }
-	t.Cleanup(func() { openURL = origOpenURL })
+func TestOpenRequestURL_InvalidEmailFallsBackToOpenURLAndSaysSo(t *testing.T) {
+	openURLCalledWith := stubOpenURL(t)
+	stubFindChromeBinary(t, func() string { t.Fatal("must not search for Chrome when the email is not valid"); return "" })
 
-	origFindChrome := findChromeBinary
-	findChromeBinary = func() string { t.Fatal("must not search for Chrome when the email never resolves"); return "" }
-	t.Cleanup(func() { findChromeBinary = origFindChrome })
-
-	_, err := openRequestURL(openRequest{URL: "https://example.com/x", ChromeProfileEmail: "nobody@example.com"})
+	logs, err := openRequestURL(openRequest{URL: "https://example.com/x", ChromeProfileEmail: "--incognito"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if openURLCalledWith != "https://example.com/x" {
-		t.Errorf("openURL called with %q, want the request URL", openURLCalledWith)
+	if *openURLCalledWith != "https://example.com/x" {
+		t.Errorf("openURL called with %q, want the request URL", *openURLCalledWith)
+	}
+	if !strings.Contains(logs, "not a valid email") {
+		t.Errorf("logs = %q, want the reason the profile was not used", logs)
 	}
 }
 
-func TestOpenRequestURL_NoChromeBinaryFallsBackToOpenURL(t *testing.T) {
-	var openURLCalledWith string
-	withFixtureLocalState(t, fixtureLocalState)
-	origOpenURL := openURL
-	openURL = func(line string) (string, error) { openURLCalledWith = line; return "", nil }
-	t.Cleanup(func() { openURL = origOpenURL })
-
-	origFindChrome := findChromeBinary
-	findChromeBinary = func() string { return "" }
-	t.Cleanup(func() { findChromeBinary = origFindChrome })
-
-	origLaunch := launchChromeAtProfile
-	launchChromeAtProfile = func(bin, dir, url string) error {
+func TestOpenRequestURL_NoChromeBinaryFallsBackToOpenURLAndSaysSo(t *testing.T) {
+	openURLCalledWith := stubOpenURL(t)
+	stubFindChromeBinary(t, func() string { return "" })
+	stubLaunchChromeAtProfile(t, func(bin, email, url string) error {
 		t.Fatal("must not launch when no Chrome binary was found")
 		return nil
-	}
-	t.Cleanup(func() { launchChromeAtProfile = origLaunch })
+	})
 
-	_, err := openRequestURL(openRequest{URL: "https://example.com/x", ChromeProfileEmail: "retso.huang@ikala.ai"})
+	logs, err := openRequestURL(openRequest{URL: "https://example.com/x", ChromeProfileEmail: "retso.huang@ikala.ai"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if openURLCalledWith != "https://example.com/x" {
-		t.Errorf("openURL called with %q, want the request URL", openURLCalledWith)
+	if *openURLCalledWith != "https://example.com/x" {
+		t.Errorf("openURL called with %q, want the request URL", *openURLCalledWith)
+	}
+	if !strings.Contains(logs, "Google Chrome was not found") {
+		t.Errorf("logs = %q, want the reason the profile was not used", logs)
 	}
 }
 
-func TestOpenRequestURL_UnreadableLocalStateFallsBackToOpenURL(t *testing.T) {
-	var openURLCalledWith string
-	withFixtureLocalState(t, "") // no Local State file at the fixture path
-	origOpenURL := openURL
-	openURL = func(line string) (string, error) { openURLCalledWith = line; return "", nil }
-	t.Cleanup(func() { openURL = origOpenURL })
+func TestOpenRequestURL_FailedChromeLaunchFallsBackToOpenURLAndSaysSo(t *testing.T) {
+	openURLCalledWith := stubOpenURL(t)
+	stubFindChromeBinary(t, func() string { return chromeBinaryFixture })
+	stubLaunchChromeAtProfile(t, func(bin, email, url string) error { return errors.New("exec format error") })
 
-	_, err := openRequestURL(openRequest{URL: "https://example.com/x", ChromeProfileEmail: "retso.huang@ikala.ai"})
+	logs, err := openRequestURL(openRequest{URL: "https://example.com/x", ChromeProfileEmail: "retso.huang@ikala.ai"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if openURLCalledWith != "https://example.com/x" {
-		t.Errorf("openURL called with %q, want the request URL", openURLCalledWith)
+	if *openURLCalledWith != "https://example.com/x" {
+		t.Errorf("openURL called with %q, want the request URL", *openURLCalledWith)
+	}
+	if !strings.Contains(logs, "exec format error") {
+		t.Errorf("logs = %q, want the launch error", logs)
 	}
 }
 
-func TestOpenRequestURL_ResolvingEmailLaunchesChromeDirectlyWithNoOpenURLFallback(t *testing.T) {
-	withFixtureLocalState(t, fixtureLocalState)
+func TestOpenRequestURL_ValidEmailLaunchesChromeDirectlyWithNoOpenURLFallback(t *testing.T) {
+	openURLCalledWith := stubOpenURL(t)
+	stubFindChromeBinary(t, func() string { return chromeBinaryFixture })
 
-	origFindChrome := findChromeBinary
-	findChromeBinary = func() string { return "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" }
-	t.Cleanup(func() { findChromeBinary = origFindChrome })
-
-	var gotBin, gotDir, gotURL string
-	origLaunch := launchChromeAtProfile
-	launchChromeAtProfile = func(bin, dir, url string) error {
-		gotBin, gotDir, gotURL = bin, dir, url
+	var gotBin, gotEmail, gotURL string
+	stubLaunchChromeAtProfile(t, func(bin, email, url string) error {
+		gotBin, gotEmail, gotURL = bin, email, url
 		return nil
-	}
-	t.Cleanup(func() { launchChromeAtProfile = origLaunch })
+	})
 
-	openURLCalled := false
-	origOpenURL := openURL
-	openURL = func(line string) (string, error) { openURLCalled = true; return "", nil }
-	t.Cleanup(func() { openURL = origOpenURL })
-
-	_, err := openRequestURL(openRequest{URL: "https://example.com/x", ChromeProfileEmail: "retso.huang@ikala.ai"})
+	logs, err := openRequestURL(openRequest{URL: "https://example.com/x", ChromeProfileEmail: "retso.huang@ikala.ai"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if openURLCalled {
+	if *openURLCalledWith != "" {
 		t.Error("openURL fallback must not fire when the direct Chrome launch succeeds")
 	}
-	if gotBin == "" {
-		t.Error("expected the resolved Chrome binary to be passed to the launcher")
+	if gotBin != chromeBinaryFixture {
+		t.Errorf("binary = %q, want the found Chrome binary", gotBin)
 	}
-	if gotDir != "Profile 1" {
-		t.Errorf("--profile-directory value = %q, want the Local State-resolved \"Profile 1\"", gotDir)
+	if gotEmail != "retso.huang@ikala.ai" {
+		t.Errorf("email = %q, want the request's email", gotEmail)
 	}
 	if gotURL != "https://example.com/x" {
 		t.Errorf("url = %q, want the request URL", gotURL)
+	}
+	if logs != "" {
+		t.Errorf("logs = %q, want none on a successful launch", logs)
 	}
 }

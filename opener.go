@@ -170,22 +170,40 @@ func browserOpenURL(line string) (string, error) {
 	return buf.String(), err
 }
 
-// openRequestURL resolves a Chrome profile and launches Chrome directly when
-// req names an account email that resolves and Chrome can be found;
-// otherwise it falls back to the inherited default-browser-aware openURL —
-// covering no email, an email that resolves to nothing, an unreadable Local
-// State, and no Chrome binary found. The fallback never fails the open.
+// openRequestURL launches Chrome directly at the profile signed in to the
+// request's account email when the email is valid and Chrome can be found;
+// otherwise it falls back to the inherited default-browser-aware openURL.
+// The fallback never fails the open, and every fallback from a request that
+// named an email says why in the returned logs.
 func openRequestURL(req openRequest) (string, error) {
-	if req.ChromeProfileEmail != "" {
-		if dir, ok := resolveChromeProfileDir(req.ChromeProfileEmail); ok {
-			if chromeBinary := findChromeBinary(); chromeBinary != "" {
-				if err := launchChromeAtProfile(chromeBinary, dir, req.URL); err == nil {
-					return "", nil
-				}
-			}
-		}
+	if req.ChromeProfileEmail == "" {
+		return openURL(req.URL)
 	}
-	return openURL(req.URL)
+
+	reason := launchAtChromeProfile(req)
+	if reason == "" {
+		return "", nil
+	}
+
+	note := fmt.Sprintf("chrome profile %q not used: %s; opening with the default browser\n", req.ChromeProfileEmail, reason)
+	logs, err := openURL(req.URL)
+	return note + logs, err
+}
+
+// launchAtChromeProfile returns "" once Chrome was launched at the request's
+// profile, or the reason it was not.
+func launchAtChromeProfile(req openRequest) string {
+	if !validProfileEmail(req.ChromeProfileEmail) {
+		return "not a valid email"
+	}
+	chromeBinary := findChromeBinary()
+	if chromeBinary == "" {
+		return "Google Chrome was not found"
+	}
+	if err := launchChromeAtProfile(chromeBinary, req.ChromeProfileEmail, req.URL); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 func handleConnection(conn net.Conn, errOut io.Writer) {
