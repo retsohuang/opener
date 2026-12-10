@@ -150,6 +150,20 @@ The following script is useful as a fake `open` command.
 echo "$@" | nc host.docker.internal 9999
 ```
 
+## macOS app bundle
+
+A bare command-line binary has no bundle identifier, so macOS lists it in System Settings > Privacy & Security by its file path, with a generic icon and a switch that cannot be turned on. The macOS release archives therefore carry `macos/Info.plist` and `macos/opener.icns`, and the Homebrew formula assembles them with the binary into `Opener.app`:
+
+```
+Opener.app/Contents/Info.plist
+Opener.app/Contents/MacOS/opener
+Opener.app/Contents/Resources/opener.icns
+```
+
+The bundle identifier is `com.retsohuang.opener`. The formula sets the version in `Info.plist` and signs the bundle ad hoc. Keep the bundle outside temporary directories: macOS does not resolve the identifier of an app that runs from one.
+
+`make icon` rebuilds `macos/opener.icns` from `sennuki.png`.
+
 ## License
 
 MIT License

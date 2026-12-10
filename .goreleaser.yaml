@@ -4,17 +4,40 @@ before:
   - go mod tidy
 project_name: opener
 builds:
-- env:
+- id: darwin
+  env:
+  - CGO_ENABLED=0
+  goos:
+  - darwin
+  goarch:
+  - amd64
+  - arm64
+- id: linux
+  env:
   - CGO_ENABLED=0
   goos:
   - linux
-  - darwin
   goarch:
   - amd64
   - arm
   - arm64
 archives:
-- name_template: "{{ .ProjectName }}-{{ .Os }}-{{ .Arch }}"
+- id: darwin
+  ids:
+  - darwin
+  name_template: "{{ .ProjectName }}-{{ .Os }}-{{ .Arch }}"
+  formats:
+  - zip
+  files:
+  - LICENSE
+  - README.md
+  - macos/Info.plist
+  - macos/opener.icns
+  wrap_in_directory: false
+- id: linux
+  ids:
+  - linux
+  name_template: "{{ .ProjectName }}-{{ .Os }}-{{ .Arch }}"
   formats:
   - zip
   files:

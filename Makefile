@@ -40,6 +40,22 @@ dist: $(GORELEASER)
 release: $(GORELEASER)
 	$(GORELEASER) release --clean --skip=validate
 
+# The macOS app icon, built from the logo on a transparent square. macOS only:
+# it needs sips and iconutil.
+ICONSET := $(DIST_DIR)/opener.iconset
+ICON_BASE := $(DIST_DIR)/opener-icon-base.png
+
+.PHONY: icon
+icon:
+	mkdir -p $(ICONSET)
+	sips -p 240 240 sennuki.png --out $(ICON_BASE)
+	sips -z 1024 1024 $(ICON_BASE) --out $(ICON_BASE)
+	for size in 16 32 128 256 512; do \
+		sips -z $$size $$size $(ICON_BASE) --out $(ICONSET)/icon_$${size}x$${size}.png; \
+		sips -z $$((size * 2)) $$((size * 2)) $(ICON_BASE) --out $(ICONSET)/icon_$${size}x$${size}@2x.png; \
+	done
+	iconutil -c icns $(ICONSET) -o macos/opener.icns
+
 .PHONY: clean
 clean: clean-tools clean-dist
 
